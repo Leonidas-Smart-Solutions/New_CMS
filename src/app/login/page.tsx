@@ -2,7 +2,6 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { Form } from "@/components/forms/Form";
 import { getCompanyProfile } from "@/services/settings.service";
-import { needsSetup } from "@/services/setup.service";
 import { Icon, type IconName } from "@/components/ui/Icon";
 
 export const metadata = { title: "Sign in" };
@@ -17,8 +16,6 @@ const HIGHLIGHTS: { icon: IconName; title: string; text: string }[] = [
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   if (await getCurrentUser()) redirect("/");
-  // Brand-new database with no accounts yet → first-run setup.
-  if (await needsSetup().catch(() => false)) redirect("/setup");
   const { name: appName, tagline } = await getCompanyProfile();
   const logo = appName.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
   const params = await searchParams;
