@@ -5,7 +5,7 @@ import { SESSION_COOKIE, verifySession } from "@/lib/session";
  * Optimistic gate in front of every request: no valid session → login page (or 401 for APIs).
  * The real authorization (role + record scope) still happens in each route/service.
  */
-const PUBLIC_PATHS = ["/login", "/setup", "/api/setup", "/api/auth/login", "/api/cron/", "/api/health"];
+const PUBLIC_PATHS = ["/login", "/api/auth/login", "/api/cron/", "/api/health"];
 
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
