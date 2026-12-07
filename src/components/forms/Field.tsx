@@ -157,7 +157,7 @@ function DuplicateHint({ field, value }: { field: string; value: string }) {
   const [hint, setHint] = useState<{ message: string; leadId: string | null } | null>(null);
   useEffect(() => {
     const t = setTimeout(() => {
-      const enough = field === "email" ? value.includes("@") : value.replace(/\D/g, "").length >= 10;
+      const enough = field === "email" ? value.includes("@") : value.replace(/\D/g, "").length >= 7;
       if (!enough) return setHint(null);
       api<{ message: string; leadId: string | null } | null>("/api/leads/duplicates", { body: { [field]: value } }).then(setHint).catch(() => setHint(null));
     }, 500);

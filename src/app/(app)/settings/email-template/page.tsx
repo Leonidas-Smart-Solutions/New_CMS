@@ -3,13 +3,16 @@ import { requireUser } from "@/lib/auth";
 import { EMAIL_PLACEHOLDERS, getEmailTemplate } from "@/services/email-template.service";
 import { Card, PageHeader } from "@/components/ui/Card";
 import { Form } from "@/components/forms/Form";
+import { mailerInfo } from "@/lib/mailer";
+import { brochureInfo } from "@/services/email-send.service";
+import { BrochureCard, MailboxCard } from "./MailboxSettings";
 
 export const metadata = { title: "Email template" };
 
 /** Admin edits the outreach email used by "Generate email" on leads. */
 export default async function EmailTemplatePage() {
   await requireUser("settings.manage");
-  const t = await getEmailTemplate();
+  const [t, brochure] = await Promise.all([getEmailTemplate(), brochureInfo()]);
   return (
     <>
       <PageHeader
@@ -32,6 +35,9 @@ export default async function EmailTemplatePage() {
             action={{ url: "/api/settings/email-template", method: "PUT", submitLabel: "Save template" }}
           />
         </Card>
+        <div className="space-y-5">
+        <MailboxCard mailer={mailerInfo()} />
+        <BrochureCard brochure={brochure} />
         <Card title="Placeholders">
           <p className="mb-3 text-sm text-slate-500">Type these anywhere in the subject or text — they&apos;re replaced for each lead.</p>
           <ul className="space-y-2 text-sm">
@@ -43,6 +49,7 @@ export default async function EmailTemplatePage() {
             ))}
           </ul>
         </Card>
+        </div>
       </div>
     </>
   );

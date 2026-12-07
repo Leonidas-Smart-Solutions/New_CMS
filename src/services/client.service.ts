@@ -16,7 +16,8 @@ import {
   optionalNumber,
   optionalText,
   parse,
-  phone,
+  normalizePhone,
+  phoneInput,
   requiredText,
 } from "@/lib/validation";
 import { Appointment, Client, FollowUp, Lead, Team, User, nextCode, type ClientDoc } from "@/models";
@@ -66,7 +67,7 @@ const clientFields = {
   companyName: requiredText("Company name"),
   contactPerson: nameField("Contact person", 200),
   email: optionalEmail,
-  phone,
+  phone: phoneInput,
   industry: optionalText(100),
   address: optionalText(500),
   services: z.array(z.string().trim().min(1)).min(1, "Choose at least one service"),
@@ -93,6 +94,7 @@ async function assertAccountManager(user: SessionUser, id: string, market: Marke
 export async function convertLead(user: SessionUser, leadId: string, body: unknown) {
   const input = parse(convertSchema, body);
   const lead = await findLead(user, leadId);
+  input.phone = normalizePhone(input.phone, marketOf(lead.market));
   if (CLOSED_LEAD_STATUSES.includes(lead.status)) throw badRequest("This lead is already closed");
   await assertServices(input.services);
   await assertInList("industries", input.industry, "industry");
@@ -144,6 +146,7 @@ export async function updateClient(user: SessionUser, id: string, body: unknown)
   const { statusReason, ...input } = parse(updateSchema, body);
   const client = await Client.findOne({ _id: id, ...(await scopeFor(user, "client")) });
   if (!client) throw notFound("Client");
+  if (input.phone) input.phone = normalizePhone(input.phone, marketOf(client.market));
 
   await assertServices(input.services);
   if (input.industry) await assertInList("industries", input.industry, "industry");

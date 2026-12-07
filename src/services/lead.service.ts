@@ -33,7 +33,7 @@ import {
   optionalText,
   optionalUrl,
   parse,
-  phone,
+  phoneInput,
   requiredText,
 } from "@/lib/validation";
 import { Appointment, Client, FollowUp, Lead, User, nextCode, type LeadDoc } from "@/models";
@@ -56,7 +56,7 @@ export type LeadRow = Omit<Plain<LeadDoc>, "assignedTo" | "createdBy" | "client"
 // ------------------------------------------------------------------ Queries
 
 /** Builds the Mongo filter for the leads list from URL params (Application Flows §D4). */
-async function listFilter(user: SessionUser, params: SearchParams) {
+export async function listFilter(user: SessionUser, params: SearchParams) {
   const filter: Record<string, unknown> = { isDeleted: param(params, "deleted") === "1" && can(user, "leads.delete") };
   const and: Record<string, unknown>[] = [await scopeFor(user, "lead", param(params, "market"))];
 
@@ -138,9 +138,12 @@ export async function leadOptions(user: SessionUser, q?: string) {
  * to an active lead. Details are only shown when the user is allowed to see that lead.
  */
 export async function findDuplicate(user: SessionUser, input: { phone?: string; email?: string }, excludeId?: string) {
-  const or: Record<string, string>[] = [];
-  if (input.phone) or.push({ phone: normalizePhone(input.phone) });
-  if (input.email) or.push({ email: input.email.trim().toLowerCase() });
+  const or: Record<string, unknown>[] = [];
+  // The market isn't known while typing, so match the number read either way (domestic / international).
+  const phones = input.phone ? [...new Set([normalizePhone(input.phone, "domestic"), normalizePhone(input.phone, "international")])] : [];
+  const email = input.email?.trim().toLowerCase();
+  if (phones.length) or.push({ phone: { $in: phones } });
+  if (email) or.push({ email });
   if (!or.length) return null;
 
   const match = await Lead.findOne({ isDeleted: false, $or: or, ...(excludeId ? { _id: { $ne: excludeId } } : {}) })
@@ -149,18 +152,21 @@ export async function findDuplicate(user: SessionUser, input: { phone?: string; 
     .lean();
   if (!match) return null;
 
+  // Say which value clashed, so a duplicate email isn't reported on the phone field.
+  const field: "phone" | "email" = phones.includes(match.phone) ? "phone" : "email";
+  const what = field === "phone" ? "This phone number" : "This email address";
   const visible = await Lead.exists({ _id: match._id, ...(await scopeFor(user, "lead")) });
   if (!visible) {
-    return { message: "This contact already exists in the CRM and is handled by another team. Contact your Manager.", leadId: null };
+    return { message: `${what} already belongs to a lead handled by another team. Contact your Manager.`, leadId: null, field };
   }
   const where = match.client ? `already a client (${match.client.clientCode})` : `status ${LEAD_STATUSES.label(match.status)}`;
   const owner = match.assignedTo ? `, assigned to ${match.assignedTo.name}` : "";
-  return { message: `This contact already exists: ${match.leadCode} ${match.companyName} (${where}${owner}).`, leadId: String(match._id) };
+  return { message: `${what} already belongs to ${match.leadCode} ${match.companyName} (${where}${owner}).`, leadId: String(match._id), field };
 }
 
 async function assertNoDuplicate(user: SessionUser, input: { phone?: string; email?: string }, excludeId?: string) {
   const dup = await findDuplicate(user, input, excludeId);
-  if (dup) throw conflict(dup.message, { phone: "Duplicate contact" });
+  if (dup) throw conflict(dup.message, { [dup.field]: dup.field === "phone" ? "Number already used by another lead" : "Email already used by another lead" });
 }
 
 // ------------------------------------------------------------------ Create / edit
@@ -169,7 +175,8 @@ const leadFields = {
   companyName: requiredText("Company name"),
   contactPerson: nameField("Contact person", 200),
   designation: optionalText(100),
-  phone,
+  /** As typed; normalised with the lead's market (international numbers keep their own country code). */
+  phone: phoneInput,
   email: optionalEmail,
   industry: optionalText(100),
   website: optionalUrl,
@@ -193,6 +200,7 @@ const updateLeadSchema = z.object(leadFields).partial().extend({ expectedUpdated
 /** Application Flows §D1. */
 export async function createLead(user: SessionUser, body: unknown) {
   const { assignedTo, ...input } = parse(createLeadSchema, body);
+  input.phone = normalizePhone(input.phone, input.market);
   assertMarket(user, input.market);
   await assertInList("lead_sources", input.source, "source");
   await assertInList("industries", input.industry, "industry");
@@ -221,6 +229,7 @@ export async function updateLead(user: SessionUser, id: string, body: unknown) {
   if (expectedUpdatedAt && lead.updatedAt && new Date(expectedUpdatedAt).getTime() !== lead.updatedAt.getTime()) {
     throw conflict("This lead was updated by someone else. Reload to see the latest changes.");
   }
+  if (input.phone) input.phone = normalizePhone(input.phone, input.market ?? marketOf(lead.market));
   if (input.market && input.market !== marketOf(lead.market)) await assertMarketChange(user, lead, input.market);
   if (input.source) await assertInList("lead_sources", input.source, "source");
   if (input.industry) await assertInList("industries", input.industry, "industry");

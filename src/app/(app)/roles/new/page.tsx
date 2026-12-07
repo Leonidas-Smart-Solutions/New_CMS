@@ -20,12 +20,13 @@ export default async function NewRolePage({ searchParams }: PageProps<"/roles/ne
     tone: source?.tone ?? "gray",
     scope: source?.scope ?? "own",
     requiresTeam: source?.requiresTeam ?? false,
+    market: source?.market ?? (user.markets.length === 1 ? user.markets[0] : ""),
     permissions,
   };
   return (
     <>
       <PageHeader title={source ? `New role from ${source.name}` : "New role"} icon="shield" subtitle="Pick what this role can see and do. You can change it any time — it applies to everyone with the role straight away." />
-      <RoleEditor initial={initial} actor={{ permissions: [...user.permissions], scope: user.scope }} />
+      <RoleEditor initial={initial} actor={{ permissions: [...user.permissions], scope: user.scope, markets: [...user.markets] }} />
     </>
   );
 }

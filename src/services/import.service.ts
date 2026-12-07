@@ -4,13 +4,14 @@ import { IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, MARKETS, marketsOf, type Market } fr
 import { badRequest } from "@/lib/errors";
 import { readSpreadsheet, toXlsx, type Column } from "@/lib/excel";
 import { serialize } from "@/lib/serialize";
+import { normalizePhone } from "@/lib/validation";
 import { ImportJob, Lead, User, reserveCodes } from "@/models";
 import { logActivity } from "./activity.service";
 import { audit } from "./audit.service";
 import { assignLeads } from "./assignment.service";
 import { leadSchema } from "./lead.service";
 import { getSettingLists } from "./settings.service";
-import { assignableUserFilter } from "./scope";
+import { assignableUserFilter, workersIn } from "./scope";
 
 /** Template columns ↔ lead fields. `aliases` lets files with slightly different headers map automatically. */
 const COLUMNS: (Column & { aliases: string[] })[] = [
@@ -123,7 +124,9 @@ async function validateRows(user: SessionUser, rows: Record<string, string>[], f
     if (assignee && !assignee.markets.includes(result.data.market)) {
       return { row, data, status: "error" as const, message: `${data.assigneeEmail} doesn't work on ${MARKETS.label(result.data.market)} leads` };
     }
-    return { row, data, status: "valid" as const, lead: result.data, assignee: assignee?.id };
+    // International numbers keep their own country code; domestic ones get the Indian shortcuts.
+    const lead = { ...result.data, phone: normalizePhone(result.data.phone, result.data.market) };
+    return { row, data, status: "valid" as const, lead, assignee: assignee?.id };
   });
 
   // Duplicates against the database and within the file itself.
@@ -183,7 +186,9 @@ async function insertRows(user: SessionUser, rows: RowResult[]) {
 }
 
 export async function importHistory(user: SessionUser) {
-  const rows = await ImportJob.find(user.scope === "all" ? {} : { uploadedBy: user._id })
+  // Everyone's imports for "all" scope — limited to uploaders of the viewer's market(s).
+  const uploaders = user.scope === "all" && user.markets.length === 1 ? await User.find(workersIn(user.markets[0])).distinct("_id") : null;
+  const rows = await ImportJob.find(user.scope !== "all" ? { uploadedBy: user._id } : uploaders ? { uploadedBy: { $in: uploaders } } : {})
     .sort({ createdAt: -1 })
     .limit(20)
     .populate("uploadedBy", "name")

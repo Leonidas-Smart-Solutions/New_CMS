@@ -34,7 +34,7 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Self-contained server build: runs on Vercel, Docker, AWS (ECS/App Runner/EC2) alike.
   output: "standalone",
-  serverExternalPackages: ["exceljs"],
+  serverExternalPackages: ["exceljs", "nodemailer", "imapflow"],
   poweredByHeader: false,
   async headers() {
     return [

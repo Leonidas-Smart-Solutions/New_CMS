@@ -13,6 +13,7 @@ export async function register() {
   if (mode !== "internal") return;
 
   const { connectDB } = await import("./lib/db");
+  const { runEmailQueue } = await import("./services/email-send.service");
   const every = reminderInterval();
   const tick = async () => {
     try {
@@ -22,8 +23,18 @@ export async function register() {
       console.error("[jobs] reminder run failed", error);
     }
   };
+  // Bulk emails: check the queue often; runEmailQueue does nothing when it's empty, paused or already running.
+  const mailTick = async () => {
+    try {
+      await connectDB();
+      await runEmailQueue("internal");
+    } catch (error) {
+      console.error("[mail] queue run failed", error);
+    }
+  };
   setTimeout(tick, 30_000);
   // Wake every minute; runJob only works when the job is due, so several servers can share it.
   setInterval(tick, 60_000).unref();
+  setInterval(mailTick, 15_000).unref();
   console.log(`[jobs] reminder job running every ${every} minutes`);
 }

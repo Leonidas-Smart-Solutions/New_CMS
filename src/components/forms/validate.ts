@@ -6,10 +6,12 @@ import type { FieldConfig } from "./types";
  */
 type Values = Record<string, unknown>;
 
+const matches = (rule: { field: string; equals: string | string[] }, values: Values) =>
+  ([] as string[]).concat(rule.equals).includes(String(values[rule.field] ?? ""));
+
 export const isVisible = (field: FieldConfig, values: Values) => {
   if (!field.showIf) return true;
-  const allowed = ([] as string[]).concat(field.showIf.equals);
-  return allowed.includes(String(values[field.showIf.field] ?? ""));
+  return matches(field.showIf, values) && (!field.showIf.and || matches(field.showIf.and, values));
 };
 
 const CHOICE_TYPES = new Set(["select", "search-select", "multiselect"]);
@@ -60,8 +62,10 @@ export function validateField(field: FieldConfig, value: unknown, values: Values
       break;
     case "tel": {
       const digits = text.replace(/\D/g, "");
-      if (/[^\d\s+()-]/.test(text)) return "Use digits only, e.g. 98765 43210";
-      if (digits.length < 10 || digits.length > 13) return "Enter a valid 10-digit phone number";
+      if (/[^\d\s+().-]/.test(text)) return "Use digits only, e.g. 98765 43210 or +44 7911 123456";
+      // 7–15 digits (the international range); "00" in front is the international dialling prefix.
+      const count = digits.replace(/^00/, "").length;
+      if (text && (count < 7 || count > 15)) return "Enter a valid phone number — for international numbers include the country code";
       break;
     }
     case "number": {
