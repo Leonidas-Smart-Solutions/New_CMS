@@ -115,8 +115,27 @@ const resolveCalendar = (workMarket: string | null | undefined, picked?: Market 
 function assertCalendarAllowed(actor: SessionUser, calendar: Market) {
   if (!actor.markets.includes(calendar)) throw forbidden(`You manage ${MARKETS.label(actor.markets[0])} employees only`);
 }
-async function assertMayHandle(actor: SessionUser, user: { workMarket?: string | null; calendar?: string | null }) {
+async function assertMayHandle(actor: SessionUser, user: { name?: string; workMarket?: string | null; calendar?: string | null }) {
   if (!actor.markets.includes(calendarOf(user))) throw notFound("Employee");
+  // Someone who also works on the other market is managed only by people who work on both.
+  const other = marketsOf(user.workMarket).find((m) => !actor.markets.includes(m));
+  if (other) throw forbidden(`${user.name ?? "This employee"} also works on ${MARKETS.label(other)} — ask an admin who works on both markets`);
+}
+
+/** Nobody can give anyone (themselves included) a market they don't work on. */
+function assertMarketsAllowed(actor: SessionUser, workMarket: string | null | undefined) {
+  const other = marketsOf(workMarket).find((m) => !actor.markets.includes(m));
+  if (other) throw forbidden(`You can't give access to ${MARKETS.label(other)} — you don't work on it`);
+}
+
+/** A role locked to a market (e.g. International Admin) decides the employee's market and calendar. */
+async function applyRoleMarket(roleKey: string | undefined, input: { workMarket?: WorkMarket; calendar?: Market }) {
+  const market = roleKey ? (await getRole(roleKey))?.market : undefined;
+  if (market) {
+    input.workMarket = market;
+    input.calendar = market;
+  }
+  return market;
 }
 
 const createUserSchema = userSchema.extend({ password });
@@ -140,7 +159,9 @@ async function linkTeamManager(user: { _id: Types.ObjectId; role: string; team?:
 /** Application Flows §C2. */
 export async function createUser(actor: SessionUser, body: unknown) {
   const input = parse(createUserSchema, body);
+  await applyRoleMarket(input.role, input);
   input.calendar = resolveCalendar(input.workMarket, input.calendar);
+  assertMarketsAllowed(actor, input.workMarket);
   assertCalendarAllowed(actor, input.calendar);
   await assertMayManage(actor, input.role);
   await assertTeam(input.role, input.team);
@@ -189,8 +210,15 @@ export async function updateUser(actor: SessionUser, id: string, body: unknown) 
   if (!user) throw notFound("Employee");
   await assertMayHandle(actor, user);
   await assertMayManage(actor, user.role, input.role);
+  // A market-locked role overrides whatever market was picked.
+  const locked = await applyRoleMarket(input.role ?? user.role, input);
+  if (locked && locked === user.workMarket && locked === user.calendar) {
+    delete input.workMarket;
+    delete input.calendar;
+  }
   if (input.workMarket !== undefined || input.calendar !== undefined) {
     input.calendar = resolveCalendar(input.workMarket ?? user.workMarket, input.calendar ?? (user.calendar as Market | undefined));
+    if (input.workMarket !== undefined) assertMarketsAllowed(actor, input.workMarket);
     assertCalendarAllowed(actor, input.calendar);
   }
   if (input.role && input.role !== user.role && id === actor.id) throw forbidden("You can't change your own role");
@@ -335,8 +363,31 @@ export async function workforceSummary(viewer: SessionUser): Promise<WorkforceSu
 
 export type TeamRow = { _id: string; name: string; description?: string; manager?: { _id: string; name: string } | null; members: number };
 
+/**
+ * Teams a single-market viewer works with: teams with someone on their market's calendar, plus empty ones.
+ * null = every team (people on both markets).
+ */
+async function teamsInMarkets(viewer: SessionUser): Promise<Types.ObjectId[] | null> {
+  if (viewer.markets.length !== 1) return null;
+  const [withMine, withAnyone] = await Promise.all([
+    User.find({ isActive: true, team: { $ne: null }, ...calendarFilter(viewer.markets) }).distinct("team"),
+    User.find({ isActive: true, team: { $ne: null } }).distinct("team"),
+  ]);
+  const used = new Set(withAnyone.map(String));
+  const empty = await Team.find({ _id: { $nin: [...used] } }).distinct("_id");
+  return [...withMine, ...empty] as Types.ObjectId[];
+}
+
+/** A team whose members include people on another market is managed only by someone on both markets. */
+async function assertTeamInMarkets(actor: SessionUser, teamId: string) {
+  if (actor.markets.length === 2) return;
+  const outside = await User.countDocuments({ team: teamId, isActive: true, $nor: [calendarFilter(actor.markets)] });
+  if (outside) throw forbidden(`This team has members on the other market — ask an admin who works on both markets`);
+}
+
 export async function listTeams(viewer: SessionUser): Promise<TeamRow[]> {
-  const filter = viewer.scope !== "all" ? { _id: viewer.team } : {};
+  const mine = await teamsInMarkets(viewer);
+  const filter = viewer.scope !== "all" ? { _id: viewer.team } : mine ? { _id: { $in: mine } } : {};
   const teams = await Team.find(filter).sort({ name: 1 }).populate("manager", "name").lean();
   const counts = await User.aggregate<{ _id: Types.ObjectId; n: number }>([
     { $match: { team: { $in: teams.map((t) => t._id) }, isActive: true } },
@@ -354,7 +405,8 @@ const teamSchema = z.object({
 
 export async function saveTeam(actor: SessionUser, id: string | null, body: unknown) {
   const input = parse(teamSchema, body);
-  if (input.manager && !(await User.exists({ _id: input.manager, role: { $in: await roleKeysWith("teams.lead") }, isActive: true }))) {
+  if (id) await assertTeamInMarkets(actor, id);
+  if (input.manager && !(await User.exists({ _id: input.manager, role: { $in: await roleKeysWith("teams.lead") }, isActive: true, ...calendarFilter(actor.markets) }))) {
     throw badRequest("Choose an active manager", { manager: "Their role can't manage a team" });
   }
   const clash = await Team.findOne({ name: input.name, ...(id ? { _id: { $ne: id } } : {}) });
@@ -367,5 +419,9 @@ export async function saveTeam(actor: SessionUser, id: string | null, body: unkn
   return { _id: String(team._id) };
 }
 
-export const teamOptions = async () =>
-  (await Team.find().sort({ name: 1 }).select("name").lean()).map((t) => ({ value: String(t._id), label: t.name }));
+/** Team dropdown; a single-market viewer only sees teams of their market (and empty ones). */
+export async function teamOptions(viewer?: SessionUser) {
+  const mine = viewer ? await teamsInMarkets(viewer) : null;
+  const rows = await Team.find(mine ? { _id: { $in: mine } } : {}).sort({ name: 1 }).select("name").lean();
+  return rows.map((t) => ({ value: String(t._id), label: t.name }));
+}

@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/client-api";
-import { DATA_SCOPES, TONES, type DataScope, type Tone } from "@/lib/constants";
+import { DATA_SCOPES, MARKETS, TONES, type DataScope, type Market, type Tone } from "@/lib/constants";
 import {
   ASSIGNABLE_PERMISSIONS,
   PERMISSION_GROUPS,
@@ -23,6 +23,8 @@ export type RoleDraft = {
   tone: Tone;
   scope: DataScope;
   requiresTeam: boolean;
+  /** "" = not locked; otherwise everyone with the role works on this market only. */
+  market: Market | "";
   permissions: Permission[];
 };
 
@@ -49,7 +51,8 @@ const LABELS = new Map<string, string>(PERMISSION_GROUPS.flatMap((g) => g.items.
  * Create / edit a role: name, colour, data scope and a grouped permission checklist.
  * Permissions the editor doesn't have themselves are shown but can't be ticked (the server enforces it too).
  */
-export function RoleEditor({ id, initial, actor }: { id?: string; initial: RoleDraft; actor: { permissions: string[]; scope: DataScope } }) {
+export function RoleEditor({ id, initial, actor }: { id?: string; initial: RoleDraft; actor: { permissions: string[]; scope: DataScope; markets?: Market[] } }) {
+  const actorMarkets = actor.markets ?? MARKETS.values;
   const router = useRouter();
   const [draft, setDraft] = useState<RoleDraft>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -167,6 +170,18 @@ export function RoleEditor({ id, initial, actor }: { id?: string; initial: RoleD
             <span className="block text-xs text-slate-500">Turn on for roles with “Their team” scope or team-based work (e.g. BDR, Telecaller).</span>
           </span>
         </label>
+        <div className="mt-4 grid gap-1 text-sm sm:max-w-md">
+          <label htmlFor="role-market" className="font-medium text-slate-700">Market</label>
+          <select id="role-market" className="input" value={draft.market} onChange={(e) => set("market", e.target.value as Market | "")}>
+            {actorMarkets.length === 2 && <option value="">Any — set per employee (Works on)</option>}
+            {MARKETS.list.filter((m) => actorMarkets.includes(m.value)).map((m) => (
+              <option key={m.value} value={m.value}>{m.label} only — everyone with this role</option>
+            ))}
+          </select>
+          <span className="text-xs text-slate-500">
+            Lock the role to one market, e.g. an International Admin who manages everything international and sees nothing domestic.
+          </span>
+        </div>
       </Card>
 
       {errors.permissions && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{errors.permissions}</p>}

@@ -92,33 +92,38 @@ function fill(text: string, values: Record<string, string>) {
     .replace(/\n{3,}/g, "\n\n");
 }
 
-/** The template filled in for one lead (the employee must be able to see it). */
-export async function generateLeadEmail(user: SessionUser, leadId: string) {
-  const [lead, template, me] = await Promise.all([
-    findLead(user, leadId),
-    getEmailTemplate(),
-    User.findById(user._id).select("name email phone designation").lean(),
-  ]);
+type LeadFields = { companyName: string; contactPerson: string; designation?: string | null; industry?: string | null; location?: string | null };
+export type Sender = { name: string; email: string; phone?: string | null; designation?: string | null };
+
+/** The employee whose name signs the email. */
+export async function loadSender(user: SessionUser): Promise<Sender> {
+  const me = await User.findById(user._id).select("name email phone designation").lean();
+  return { name: me?.name ?? user.name, email: me?.email ?? user.email, phone: me?.phone, designation: me?.designation };
+}
+
+/** Fills a subject + body (the saved template, or one edited for a bulk send) for one lead. */
+export function renderEmail(text: { subject: string; body: string }, lead: LeadFields, sender: Sender, org: Pick<EmailTemplate, "orgName" | "orgEmail" | "orgWebsite">) {
   const values: Record<string, string> = {
     companyName: lead.companyName,
     contactPerson: lead.contactPerson,
     designation: lead.designation ?? "",
     industry: lead.industry ?? "",
     location: lead.location ?? "",
-    senderName: me?.name ?? user.name,
-    senderDesignation: me?.designation ?? "",
-    senderEmail: me?.email ?? user.email,
-    senderPhone: me?.phone ? `+${me.phone.replace(/^\+/, "")}` : "",
-    orgName: template.orgName,
-    orgEmail: template.orgEmail,
-    orgWebsite: template.orgWebsite,
+    senderName: sender.name,
+    senderDesignation: sender.designation ?? "",
+    senderEmail: sender.email,
+    senderPhone: sender.phone ? `+${sender.phone.replace(/^\+/, "")}` : "",
+    orgName: org.orgName,
+    orgEmail: org.orgEmail,
+    orgWebsite: org.orgWebsite,
   };
-  return {
-    to: lead.email ?? "",
-    subject: fill(template.subject, values).trim(),
-    body: fill(template.body, values).trim(),
-    leadCode: lead.leadCode,
-  };
+  return { subject: fill(text.subject, values).replace(/\s+/g, " ").trim(), body: fill(text.body, values).trim() };
+}
+
+/** The template filled in for one lead (the employee must be able to see it). */
+export async function generateLeadEmail(user: SessionUser, leadId: string) {
+  const [lead, template, sender] = await Promise.all([findLead(user, leadId), getEmailTemplate(), loadSender(user)]);
+  return { to: lead.email ?? "", ...renderEmail(template, lead, sender, template), leadCode: lead.leadCode };
 }
 
 /** Notes on the lead's timeline that the email was generated (and, optionally, sent from the user's mail app). */

@@ -91,7 +91,13 @@ const typeSchema = z
   }));
 
 /** HR/Admin adds a leave type, or edits one (`id`). The key is fixed at creation so history stays linked. */
+/** The leave policy is shared by both markets, so only someone who works on both can change it. */
+function assertBothMarkets(actor: SessionUser) {
+  if (actor.markets.length < 2) throw forbidden("The leave policy applies to both markets — ask an admin who works on both to change it");
+}
+
 export async function saveLeaveType(actor: SessionUser, id: string | null, body: unknown) {
+  assertBothMarkets(actor);
   await ensureDefaultTypes();
   const input = parse(typeSchema, body);
   const clash = await LeaveType.findOne({ code: input.code, ...(id ? { _id: { $ne: id } } : {}) }).lean();
@@ -118,6 +124,7 @@ export async function saveLeaveType(actor: SessionUser, id: string | null, body:
 
 /** Removes a type that was never used; used types can only be deactivated (keeps history intact). */
 export async function deleteLeaveType(actor: SessionUser, id: string) {
+  assertBothMarkets(actor);
   const type = await LeaveType.findById(id);
   if (!type) throw notFound("Leave type");
   if (await LeaveRequest.exists({ type: type.key })) throw conflict(`${type.code} has leave history — deactivate it instead`);

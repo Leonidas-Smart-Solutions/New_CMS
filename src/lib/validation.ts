@@ -81,20 +81,43 @@ export const futureDateTime = (label = "Date", maxDaysAhead?: number) =>
       `Choose a date within the next ${maxDaysAhead && maxDaysAhead >= 365 ? "12 months" : `${maxDaysAhead} days`}`,
     );
 
-/** Normalises Indian/international numbers to digits with country code: "098765 43210" → "919876543210". */
-export function normalizePhone(raw: string) {
-  let digits = raw.replace(/\D/g, "");
+/**
+ * Phone numbers are stored as digits including the country code (shown as "+<digits>").
+ *  - Starting with "+" or "00" → the country code is already there, kept as typed (any country).
+ *  - Domestic (the default): Indian shortcuts — "098765 43210" / "98765 43210" → "919876543210".
+ *  - International: kept exactly as typed, so a US "1 415 555 2671" never gets India's 91 put in front.
+ */
+export function normalizePhone(raw: string, market: "domestic" | "international" = "domestic") {
+  const text = raw.trim();
+  let digits = text.replace(/\D/g, "");
+  if (text.startsWith("+")) return digits;
+  if (digits.startsWith("00")) return digits.slice(2);
+  if (market === "international") return digits;
   if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
   if (digits.length === 10) digits = `91${digits}`;
   return digits;
 }
 
-export const phone = z
+/** 7–15 digits: the international (E.164) range, so numbers from any country fit. */
+const PHONE_DIGITS = (v: string) => {
+  const n = v.replace(/\D/g, "").replace(/^00/, "").length;
+  return n >= 7 && n <= 15;
+};
+const PHONE_MESSAGE = "Enter a valid phone number — for international numbers include the country code, e.g. +44 7911 123456";
+
+/**
+ * A contact number as typed (validated, not yet normalised). Leads and clients normalise it with
+ * their market (normalizePhone(value, market)), so international numbers keep their own country code.
+ */
+export const phoneInput = z
   .string({ error: "Contact number is required" })
   .trim()
   .min(1, "Contact number is required")
-  .transform(normalizePhone)
-  .refine((v) => v.length >= 11 && v.length <= 15, "Enter a valid 10-digit phone number");
+  .refine((v) => !/[^\d\s+().-]/.test(v), "Use digits only, e.g. 98765 43210 or +44 7911 123456")
+  .refine(PHONE_DIGITS, PHONE_MESSAGE);
+
+/** Same checks, normalised with the domestic (Indian) shortcuts. */
+export const phone = phoneInput.transform((v) => normalizePhone(v));
 
 /** Same rules as `phone`, but may be left empty (employee profile). */
 export const optionalPhone = z.preprocess(
@@ -102,9 +125,9 @@ export const optionalPhone = z.preprocess(
   z
     .string()
     .trim()
-    .refine((v) => !/[^\d\s+()-]/.test(v), "Use digits only, e.g. 98765 43210")
-    .transform(normalizePhone)
-    .refine((v) => v.length >= 11 && v.length <= 15, "Enter a valid 10-digit phone number")
+    .refine((v) => !/[^\d\s+().-]/.test(v), "Use digits only, e.g. 98765 43210 or +44 7911 123456")
+    .refine(PHONE_DIGITS, PHONE_MESSAGE)
+    .transform((v) => normalizePhone(v))
     .optional(),
 );
 

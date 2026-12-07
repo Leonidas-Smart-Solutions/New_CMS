@@ -3,7 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { CALL_OUTCOMES, LEAD_STATUSES, MARKETS, isConnected, marketOf } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { can } from "@/lib/permissions";
-import { param, type SearchParams } from "@/lib/query";
+import { param, withParams, type SearchParams } from "@/lib/query";
 import { listLeads } from "@/services/lead.service";
 import { getSettingLists } from "@/services/settings.service";
 import { userOptions } from "@/services/user.service";
@@ -73,6 +73,11 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
         subtitle={`${result.total} lead${result.total === 1 ? "" : "s"}`}
         actions={
           <>
+            {can(user, "leads.bulkEmail") && view !== "deleted" && (
+              <ButtonLink variant="secondary" href={withParams("/leads/email", query, { page: null, view: null })} title="Email the leads matching these filters">
+                Bulk email
+              </ButtonLink>
+            )}
             {can(user, "leads.import") && <ButtonLink variant="secondary" href="/leads/import">Import</ButtonLink>}
             {can(user, "leads.create") && <ButtonLink href="/leads/new">+ Add lead</ButtonLink>}
           </>

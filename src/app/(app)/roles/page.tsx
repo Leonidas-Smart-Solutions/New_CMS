@@ -1,9 +1,9 @@
 import { requireUser } from "@/lib/auth";
-import { ADMIN_ROLE, DATA_SCOPES } from "@/lib/constants";
+import { ADMIN_ROLE, DATA_SCOPES, MARKETS } from "@/lib/constants";
 import { PERMISSION_GROUPS, mayManageRole } from "@/lib/permissions";
 import { listRoles } from "@/services/role.service";
 import { Card, PageHeader } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
+import { Badge, OptionBadge } from "@/components/ui/Badge";
 import { ButtonLink } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { ActionButton } from "@/components/forms/ActionButton";
@@ -35,6 +35,7 @@ export default async function RolesPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={r.tone} dot>{r.name}</Badge>
                   {r.system && <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Built-in</span>}
+                  {r.market && <OptionBadge of={MARKETS} value={r.market} />}
                 </div>
                 <p className="text-sm text-slate-600">{r.description || <span className="text-slate-400">No description</span>}</p>
                 <dl className="mt-auto grid grid-cols-3 gap-2 text-xs">

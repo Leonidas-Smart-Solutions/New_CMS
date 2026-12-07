@@ -68,7 +68,7 @@ export function leadFields(lists: Lists, values?: Values, assignees?: Option[], 
     { name: "companyName", label: "Company name", required: true, maxLength: 200, defaultValue: v(values, "companyName") },
     { name: "contactPerson", label: "Contact person", required: true, personName: true, maxLength: 200, defaultValue: v(values, "contactPerson") },
     { name: "designation", label: "Designation", maxLength: 100, defaultValue: v(values, "designation") },
-    { name: "phone", label: "Contact number", type: "tel", required: true, defaultValue: v(values, "phone"), checkDuplicate: !values, placeholder: "98765 43210" },
+    { name: "phone", label: "Contact number", type: "tel", required: true, defaultValue: v(values, "phone"), checkDuplicate: !values, placeholder: "98765 43210 or +44 7911 123456", help: "International: include the country code (e.g. +1 415 555 2671)" },
     { name: "email", label: "Email", type: "email", defaultValue: v(values, "email"), checkDuplicate: !values },
     { name: "website", label: "Company website", type: "url", maxLength: 500, defaultValue: v(values, "website") },
     { name: "industry", label: "Industry", type: "select", options: toOptions(lists.industries), defaultValue: v(values, "industry") },
@@ -228,16 +228,32 @@ export const clientStatusFields = (current: string): FieldConfig[] => [
 ];
 
 /** `roles` = roles the viewer may give; `teamRoles` = keys of roles that require a team. */
-export function employeeFields(teams: Option[], values: Values | undefined, roles: Option[], teamRoles: string[]): FieldConfig[] {
+/**
+ * `lockedRoles` = roles locked to a market (e.g. International Admin): "Works on" is hidden for them because the
+ * role decides it. `actorMarkets` = the markets the person filling the form works on (they can't grant others).
+ */
+export function employeeFields(
+  teams: Option[],
+  values: Values | undefined,
+  roles: Option[],
+  teamRoles: string[],
+  lockedRoles: Record<string, Market> = {},
+  actorMarkets: readonly Market[] = MARKETS.values,
+): FieldConfig[] {
   const needTeam = roles.filter((r) => teamRoles.includes(r.value)).map((r) => r.label);
+  const unlocked = roles.map((r) => r.value).filter((key) => !lockedRoles[key]);
+  const locked = roles.filter((r) => lockedRoles[r.value]).map((r) => `${r.label}: ${MARKETS.label(lockedRoles[r.value])} only`);
+  // Only the markets the person filling the form works on can be handed out.
+  const workOptions = optionsOf({ list: WORK_MARKETS.list.filter((w) => (w.value === "both" ? actorMarkets.length === 2 : actorMarkets.includes(w.value))) });
+  const workDefault = v(values, "workMarket") || (actorMarkets.length === 1 ? actorMarkets[0] : "both");
   return [
     { name: "name", label: "Full name", required: true, personName: true, maxLength: 100, defaultValue: v(values, "name") },
     { name: "email", label: "Email (login)", type: "email", required: true, defaultValue: v(values, "email") },
     { name: "phone", label: "Phone", type: "tel", defaultValue: v(values, "phone"), placeholder: "98765 43210" },
     { name: "designation", label: "Designation", maxLength: 100, defaultValue: v(values, "designation") },
-    { name: "role", label: "Role", type: "select", required: true, options: roles, defaultValue: v(values, "role") },
-    { name: "workMarket", label: "Works on", type: "select", required: true, options: optionsOf(WORK_MARKETS), defaultValue: v(values, "workMarket") || "both", help: "Which leads, clients and meetings they see and can be given" },
-    { name: "calendar", label: "Work calendar", type: "select", required: true, options: optionsOf(MARKETS), defaultValue: v(values, "calendar") || "domestic", help: "Weekly offs, timings, holidays and HR team for someone on both markets", showIf: { field: "workMarket", equals: "both" } },
+    { name: "role", label: "Role", type: "select", required: true, options: roles, defaultValue: v(values, "role"), help: locked.length ? `Locked to a market — ${locked.join(", ")}` : undefined },
+    { name: "workMarket", label: "Works on", type: "select", required: true, options: workOptions, defaultValue: workDefault, help: "Which leads, clients and meetings they see and can be given", showIf: { field: "role", equals: unlocked } },
+    { name: "calendar", label: "Work calendar", type: "select", required: true, options: optionsOf(MARKETS), defaultValue: v(values, "calendar") || "domestic", help: "Weekly offs, timings, holidays and HR team for someone on both markets", showIf: { field: "workMarket", equals: "both", and: { field: "role", equals: unlocked } } },
     { name: "team", label: "Team", type: "select", options: teams, defaultValue: v(values, "teamId"), help: needTeam.length ? `Required for ${needTeam.join(", ")}` : undefined, requiredWhen: { field: "role", equals: teamRoles, message: "Team is required for this role" } },
     ...(values ? [] : [{ name: "password", label: "Initial password", type: "password" as const, required: true, strongPassword: true, help: "At least 8 characters with a letter and a number. They change it on first login." }]),
   ];

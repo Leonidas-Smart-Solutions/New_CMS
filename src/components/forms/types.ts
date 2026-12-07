@@ -29,7 +29,7 @@ export type FieldConfig = {
   help?: string;
   defaultValue?: string | number | boolean | string[];
   /** Only show (and submit) when another field has one of these values. */
-  showIf?: { field: string; equals: string | string[] };
+  showIf?: { field: string; equals: string | string[]; and?: { field: string; equals: string | string[] } };
   /** Submit a single select as a one-item array (e.g. toUserIds). */
   asArray?: boolean;
   /** Textarea height in lines (default 3). */

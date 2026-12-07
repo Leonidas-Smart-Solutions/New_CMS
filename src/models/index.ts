@@ -20,3 +20,5 @@ export * from "./Leave";
 export * from "./LeaveType";
 export * from "./JobRun";
 export * from "./Role";
+export * from "./EmailMessage";
+export * from "./StoredFile";

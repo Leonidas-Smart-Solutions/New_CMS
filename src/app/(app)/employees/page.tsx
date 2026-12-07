@@ -1,6 +1,6 @@
 import { requireUser } from "@/lib/auth";
 import { formatDateTime } from "@/lib/dates";
-import { MARKETS, WORK_MARKETS, calendarOf } from "@/lib/constants";
+import { MARKETS, WORK_MARKETS, calendarOf, marketsOf, type Market } from "@/lib/constants";
 import { can, mayManageRole } from "@/lib/permissions";
 import { param } from "@/lib/query";
 import { listTeams, listUsers, teamOptions, userOptions, workforceSummary } from "@/services/user.service";
@@ -25,14 +25,17 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/employ
     roleDirectory(),
     listUsers(user, params),
     listTeams(user),
-    teamOptions(),
+    teamOptions(user),
     userOptions(user, "teams.lead"),
     manage ? userOptions(user, "leads.receive", "followups.receive", "clients.own", "appointments.attend", "leads.assign") : Promise.resolve([]),
   ]);
   // Nobody can give or manage a role with admin powers they lack (e.g. HR can't touch Admin accounts).
   const roleOpts = roles.list.filter((r) => mayManageRole(user, r)).map((r) => ({ value: r.key, label: r.name }));
   const teamRoles = roles.list.filter((r) => r.requiresTeam).map((r) => r.key);
-  const canEdit = (role: string) => manage && mayManageRole(user, roles.get(role));
+  const lockedRoles = Object.fromEntries(roles.list.filter((r) => r.market).map((r) => [r.key, r.market as Market]));
+  // Edit only people whose role you may manage and who work on no market outside yours.
+  const canEdit = (role: string, workMarket?: string | null) =>
+    manage && mayManageRole(user, roles.get(role)) && marketsOf(workMarket).every((m) => user.markets.includes(m));
 
   return (
     <>
@@ -43,7 +46,7 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/employ
           manage && (tab === "teams" ? (
             <ActionButton label="+ Add team" fields={teamFields(managers)} action={{ url: "/api/teams" }} />
           ) : (
-            <ActionButton label="+ Add employee" columns={2} fields={employeeFields(teamOpts, undefined, roleOpts, teamRoles)} action={{ url: "/api/users" }} />
+            <ActionButton label="+ Add employee" columns={2} fields={employeeFields(teamOpts, undefined, roleOpts, teamRoles, lockedRoles, user.markets)} action={{ url: "/api/users" }} />
           ))
         }
       />
@@ -105,9 +108,9 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/employ
                 ...(manage
                   ? [{
                       header: "",
-                      cell: (u: (typeof users.data)[number]) => canEdit(u.role) && (
+                      cell: (u: (typeof users.data)[number]) => canEdit(u.role, u.workMarket) && (
                         <div className="flex flex-wrap gap-1.5">
-                          <ActionButton size="sm" variant="secondary" label="Edit" title={`Edit ${u.name}`} columns={2} fields={employeeFields(teamOpts, { ...u, teamId: u.team?._id }, roleOpts, teamRoles)} action={{ url: `/api/users/${u._id}`, method: "PATCH" }} />
+                          <ActionButton size="sm" variant="secondary" label="Edit" title={`Edit ${u.name}`} columns={2} fields={employeeFields(teamOpts, { ...u, teamId: u.team?._id }, roleOpts, teamRoles, lockedRoles, user.markets)} action={{ url: `/api/users/${u._id}`, method: "PATCH" }} />
                           <ActionButton size="sm" variant="ghost" label="Reset password" confirmText={`Generate a temporary password for ${u.name}? They must change it at next login.`} action={{ url: `/api/users/${u._id}/password`, showResult: true, submitLabel: "Generate" }} />
                           {u.isActive ? (
                             u._id !== user.id && (

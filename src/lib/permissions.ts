@@ -1,4 +1,4 @@
-import type { DataScope, Tone } from "./constants";
+import type { DataScope, Market, Tone } from "./constants";
 
 /**
  * Permission catalog. Roles are stored in the database (Role model) as a list of these keys
@@ -19,6 +19,8 @@ export const PERMISSION_GROUPS = [
       { key: "leads.edit", label: "Edit leads, log calls and change status" },
       { key: "leads.editAssigned", label: "Edit leads already assigned to someone else", help: "Without this they can only edit unassigned leads and their own" },
       { key: "leads.advance", label: "Move leads past “Appointment Booked”", help: "Without this a lead can go up to Appointment Booked (telecaller rule)" },
+      { key: "leads.sendEmail", label: "Send emails to leads from the company mailbox" },
+      { key: "leads.bulkEmail", label: "Send bulk emails to many leads at once" },
       { key: "leads.import", label: "Import leads from Excel" },
       { key: "leads.assign", label: "Assign and reassign leads" },
       { key: "leads.convert", label: "Convert leads to clients" },
@@ -129,6 +131,8 @@ export type RoleDefinition = {
   tone: Tone;
   scope: DataScope;
   requiresTeam: boolean;
+  /** Locks everyone with the role to one market. */
+  market?: Market;
   permissions: Permission[];
 };
 
@@ -136,6 +140,12 @@ const SELF: Permission[] = ["attendance.self", "leave.self", "payroll.self"];
 
 /** The Admin role always has every permission except the "can be given work" flags. */
 export const ADMIN_PERMISSIONS: Permission[] = ALL_PERMISSIONS.filter((p) => !ASSIGNABLE_PERMISSIONS.has(p));
+
+/**
+ * Admin powers that reach across both markets (global settings, every role, the company-wide audit log)
+ * or let someone change their own records. A market admin gets every other admin power.
+ */
+export const GLOBAL_ADMIN_ONLY: Permission[] = ["roles.manage", "settings.manage", "audit.view", "people.editSelf"];
 
 /** Created on first start (missing ones only, edits are never overwritten). Same access as before roles became editable. */
 export const DEFAULT_ROLES: RoleDefinition[] = [
@@ -149,6 +159,16 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
     permissions: ADMIN_PERMISSIONS,
   },
   {
+    key: "intl_admin",
+    name: "International Admin",
+    description: "Runs the international side: every international lead, client, employee, attendance, leave and payroll — nothing domestic. No global settings, roles or audit log.",
+    tone: "indigo",
+    scope: "all",
+    requiresTeam: false,
+    market: "international",
+    permissions: ADMIN_PERMISSIONS.filter((p) => !GLOBAL_ADMIN_ONLY.includes(p)),
+  },
+  {
     key: "manager",
     name: "Manager",
     description: "Runs a sales team: assigns leads, reviews the team's work and approves their leave.",
@@ -156,7 +176,7 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
     scope: "team",
     requiresTeam: false,
     permissions: [
-      "dashboard.view", "leads.view", "leads.create", "leads.edit", "leads.editAssigned", "leads.advance", "leads.import", "leads.assign",
+      "dashboard.view", "leads.view", "leads.create", "leads.edit", "leads.editAssigned", "leads.advance", "leads.sendEmail", "leads.bulkEmail", "leads.import", "leads.assign",
       "leads.convert", "leads.markLost", "leads.reopen", "followups.view", "followups.assign", "appointments.view", "appointments.outcome",
       "appointments.overlap", "clients.view", "clients.edit", "clients.reassign", "reports.view", "employees.view",
       "attendance.view", "payroll.view", "leave.approve", ...SELF, "followups.receive", "clients.own", "teams.lead",
@@ -170,7 +190,7 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
     scope: "own",
     requiresTeam: true,
     permissions: [
-      "dashboard.view", "leads.view", "leads.create", "leads.edit", "leads.editAssigned", "leads.advance", "leads.convert", "leads.markLost",
+      "dashboard.view", "leads.view", "leads.create", "leads.edit", "leads.editAssigned", "leads.advance", "leads.sendEmail", "leads.convert", "leads.markLost",
       "followups.view", "appointments.view", "appointments.outcome", "clients.view", "clients.edit", ...SELF,
       "leads.receive", "appointments.attend", "followups.receive", "clients.own",
     ],
@@ -182,7 +202,7 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
     tone: "teal",
     scope: "own",
     requiresTeam: true,
-    permissions: ["dashboard.view", "leads.view", "leads.create", "leads.edit", "followups.view", "appointments.view", ...SELF, "followups.receive"],
+    permissions: ["dashboard.view", "leads.view", "leads.create", "leads.edit", "leads.sendEmail", "followups.view", "appointments.view", ...SELF, "followups.receive"],
   },
   {
     key: "hr",
@@ -218,6 +238,8 @@ export const REQUIRES: Partial<Record<Permission, Permission>> = {
   "leads.edit": "leads.view",
   "leads.editAssigned": "leads.edit",
   "leads.advance": "leads.edit",
+  "leads.sendEmail": "leads.edit",
+  "leads.bulkEmail": "leads.sendEmail",
   "leads.import": "leads.view",
   "leads.assign": "leads.view",
   "leads.convert": "leads.view",

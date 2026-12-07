@@ -32,7 +32,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
     runReport(user, type, params),
     getSettingLists(),
     userOptions(user, "leads.receive", "followups.receive"),
-    user.scope === "all" ? teamOptions() : Promise.resolve([]),
+    user.scope === "all" ? teamOptions(user) : Promise.resolve([]),
   ]);
 
   const filters: FilterConfig[] = [

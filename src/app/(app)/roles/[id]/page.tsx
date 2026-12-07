@@ -25,8 +25,8 @@ export default async function EditRolePage({ params }: PageProps<"/roles/[id]">)
       />
       <RoleEditor
         id={role._id}
-        initial={{ name: role.name, description: role.description ?? "", tone: role.tone, scope: role.scope, requiresTeam: role.requiresTeam, permissions: role.permissions }}
-        actor={{ permissions: [...user.permissions], scope: user.scope }}
+        initial={{ name: role.name, description: role.description ?? "", tone: role.tone, scope: role.scope, requiresTeam: role.requiresTeam, market: role.market ?? "", permissions: role.permissions }}
+        actor={{ permissions: [...user.permissions], scope: user.scope, markets: [...user.markets] }}
       />
     </>
   );
