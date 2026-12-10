@@ -182,6 +182,8 @@ export const NOTIFICATION_TYPES = defineOptions([
   { value: "payslip_paid", label: "Salary paid" },
   { value: "leave_requested", label: "Leave request" },
   { value: "leave_decided", label: "Leave approved / rejected" },
+  { value: "document_added", label: "Document added to your profile" },
+  { value: "company_document", label: "New company document" },
 ] as const);
 export type NotificationType = ValueOf<typeof NOTIFICATION_TYPES>;
 
@@ -199,7 +201,7 @@ export const NOTIFICATION_GROUP_TYPES: Record<NotificationGroup, NotificationTyp
   appointments: ["appointment_booked", "appointment_upcoming", "appointment_rescheduled", "appointment_cancelled", "appointment_outcome"],
   followups: ["followup_assigned", "followup_due", "followup_overdue"],
   clients: ["client_assigned"],
-  hr: ["attendance_updated", "payslip_paid", "leave_requested", "leave_decided"],
+  hr: ["attendance_updated", "payslip_paid", "leave_requested", "leave_decided", "document_added", "company_document"],
 };
 export const notificationGroupOf = (type: string): NotificationGroup =>
   (Object.entries(NOTIFICATION_GROUP_TYPES).find(([, types]) => types.includes(type as NotificationType))?.[0] as NotificationGroup) ?? "leads";
@@ -330,3 +332,41 @@ export const LOGIN_WINDOW_MINUTES = 15;
 export const IMPORT_MAX_ROWS = 5000;
 export const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
 export const EXPORT_MAX_ROWS = 50000;
+
+/** Kinds of employee documents HR keeps (Employees → Documents). */
+export const EMPLOYEE_DOCUMENT_TYPES = defineOptions([
+  { value: "id_proof", label: "ID proof (Aadhaar / Passport)" },
+  { value: "pan", label: "PAN card" },
+  { value: "address_proof", label: "Address proof" },
+  { value: "photo", label: "Photo" },
+  { value: "education", label: "Education certificate" },
+  { value: "experience", label: "Experience / relieving letter" },
+  { value: "offer_letter", label: "Offer letter" },
+  { value: "appointment_letter", label: "Appointment letter" },
+  { value: "contract", label: "Contract / agreement" },
+  { value: "bank", label: "Bank details / cancelled cheque" },
+  { value: "payslip", label: "Previous payslip" },
+  { value: "other", label: "Other" },
+] as const);
+export type EmployeeDocumentType = ValueOf<typeof EMPLOYEE_DOCUMENT_TYPES>;
+
+/** Documents HR shares with everyone (or one market's team) on the Documents page. */
+export const COMPANY_DOCUMENT_TYPES = defineOptions([
+  { value: "policy", label: "Policy", tone: "blue" },
+  { value: "handbook", label: "Employee handbook", tone: "indigo" },
+  { value: "holidays", label: "Holiday list", tone: "green" },
+  { value: "form", label: "Form", tone: "amber" },
+  { value: "template", label: "Letter / template", tone: "purple" },
+  { value: "circular", label: "Circular / announcement", tone: "teal" },
+  { value: "training", label: "Training material", tone: "indigo" },
+  { value: "legal", label: "Company / legal document", tone: "gray" },
+  { value: "other", label: "Other", tone: "gray" },
+] as const);
+export type CompanyDocumentType = ValueOf<typeof COMPANY_DOCUMENT_TYPES>;
+/** Who sees a company document: everyone, or only one market's team (by their work calendar). */
+export const DOCUMENT_AUDIENCES = defineOptions([
+  { value: "all", label: "Everyone", tone: "gray" },
+  { value: "domestic", label: "Domestic team", tone: "teal" },
+  { value: "international", label: "International team", tone: "indigo" },
+] as const);
+export type DocumentAudience = ValueOf<typeof DOCUMENT_AUDIENCES>;

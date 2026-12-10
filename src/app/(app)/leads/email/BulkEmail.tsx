@@ -8,7 +8,7 @@ import type { MailerInfo } from "@/lib/mailer";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
-import { EmailAttachments, type Attachment } from "@/components/crm/EmailAttachments";
+import { EmailAttachments, defaultShared, type Attachment, type SharedFile } from "@/components/crm/EmailAttachments";
 
 type Lead = { _id: string; leadCode: string; companyName: string; contactPerson: string; email: string; status: string; lastEmailedAt: string | null; inQueue: boolean };
 type Counts = { queued: number; sending: number; sent: number; failed: number; cancelled: number };
@@ -21,7 +21,7 @@ type QueueResult = { batch: string | null; queued: number; skipped: { noEmail: n
 const fmt = (iso: string) => new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
 const minutes = (n: number) => (n < 60 ? `${Math.max(1, Math.round(n))} min` : `${(n / 60).toFixed(1)} h`);
 
-export function BulkEmail({ leads, total, withoutEmail, capped, max, template, placeholders, brochure, mailer, canEditTemplate }: {
+export function BulkEmail({ leads, total, withoutEmail, capped, max, template, placeholders, sharedFiles, canManageFiles, mailer, canEditTemplate }: {
   leads: Lead[];
   total: number;
   withoutEmail: number;
@@ -29,7 +29,8 @@ export function BulkEmail({ leads, total, withoutEmail, capped, max, template, p
   max: number;
   template: { subject: string; body: string };
   placeholders: { key: string; label: string }[];
-  brochure: string | null;
+  sharedFiles: SharedFile[];
+  canManageFiles: boolean;
   mailer: MailerInfo;
   canEditTemplate: boolean;
 }) {
@@ -40,7 +41,7 @@ export function BulkEmail({ leads, total, withoutEmail, capped, max, template, p
   const [selected, setSelected] = useState<string[]>(() => leads.filter((l) => !l.inQueue && !l.lastEmailedAt).map((l) => l._id));
   const [subject, setSubject] = useState(template.subject);
   const [body, setBody] = useState(template.body);
-  const [attach, setAttach] = useState(Boolean(brochure));
+  const [shared, setShared] = useState<string[]>(() => defaultShared(sharedFiles));
   const [files, setFiles] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [pending, setPending] = useState(false);
@@ -77,7 +78,7 @@ export function BulkEmail({ leads, total, withoutEmail, capped, max, template, p
     setPending(true);
     setMessage(null);
     try {
-      const r = await api<QueueResult>("/api/emails/bulk", { body: { leadIds: chosen, subject, body, attachBrochure: attach && Boolean(brochure), attachmentIds: files.map((f) => f.id), resend } });
+      const r = await api<QueueResult>("/api/emails/bulk", { body: { leadIds: chosen, subject, body, attachmentIds: [...shared, ...files.map((f) => f.id)], resend } });
       const skipped = [
         r.skipped.alreadySent && `${r.skipped.alreadySent} already emailed`,
         r.skipped.alreadyQueued && `${r.skipped.alreadyQueued} already in the queue`,
@@ -186,8 +187,8 @@ export function BulkEmail({ leads, total, withoutEmail, capped, max, template, p
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-              <EmailAttachments brochure={brochure} attachBrochure={attach} onAttachBrochure={setAttach} files={files} onFiles={setFiles} onBusy={setUploading} />
-              <Button onClick={queue} disabled={pending || uploading || !chosen.length || subject.trim().length < 3 || body.trim().length < 20}>
+              <EmailAttachments shared={sharedFiles} canManageShared={canManageFiles} selectedShared={shared} onSelectedShared={setShared} files={files} onFiles={setFiles} onBusy={setUploading} />
+              <Button className="ml-auto" onClick={queue} disabled={pending || uploading || !chosen.length || subject.trim().length < 3 || body.trim().length < 20}>
                 <Icon name="email" /> {pending ? "Queuing…" : `Send to ${chosen.length} lead${chosen.length === 1 ? "" : "s"}`}
               </Button>
             </div>

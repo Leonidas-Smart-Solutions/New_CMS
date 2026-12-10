@@ -34,8 +34,12 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Self-contained server build: runs on Vercel, Docker, AWS (ECS/App Runner/EC2) alike.
   output: "standalone",
-  serverExternalPackages: ["exceljs", "nodemailer", "imapflow"],
+  serverExternalPackages: ["exceljs", "nodemailer", "imapflow", "cloudinary"],
   poweredByHeader: false,
+  experimental: {
+    // The proxy buffers request bodies up to this size; must fit a 10 MB email attachment plus multipart overhead.
+    proxyClientMaxBodySize: "15mb",
+  },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },
