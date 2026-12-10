@@ -14,6 +14,7 @@ export const NAV_ITEMS: (NavItem & { permission?: Permission })[] = [
   { href: "/attendance", label: "Attendance", icon: "attendance", section: "HR", permission: "attendance.self" },
   { href: "/leaves", label: "Leaves", icon: "leave", section: "HR", permission: "leave.self" },
   { href: "/payroll", label: "Payroll", icon: "payroll", section: "HR", permission: "payroll.self" },
+  { href: "/documents", label: "Documents", icon: "file", section: "HR" },
   { href: "/reports", label: "Reports", icon: "reports", section: "Manage", permission: "reports.view" },
   { href: "/employees", label: "Employee Management", icon: "employees", section: "Manage", permission: "employees.view" },
   { href: "/roles", label: "Roles & Permissions", icon: "shield", section: "Manage", permission: "roles.manage" },

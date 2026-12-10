@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plane, Sun, Upload, Bell, Briefcase, CalendarCheck, CalendarClock, CalendarDays, ChartColumn, ChevronLeft, ChevronRight, CircleCheck,
+  ArrowLeftRight, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plane, Sun, Upload, Bell, Briefcase, CalendarCheck, CalendarClock, CalendarDays, ChartColumn, ChevronLeft, ChevronRight, CircleCheck, FileText,
   CircleX, Clock, Download, Eye, EyeOff, FileSpreadsheet, Handshake, Inbox, IndianRupee, LayoutDashboard, LogIn, LogOut, Mail, MapPin, Menu,
   MessageSquare, PhoneCall, Printer, Search, Settings, ShieldCheck, Sparkles, StickyNote, Target, TrendingUp, UserCheck, UserPlus, Users,
   Video, Wallet, X,
@@ -58,6 +58,7 @@ const ICONS = {
   download: Download,
   leave: Plane,
   upload: Upload,
+  file: FileText,
   sun: Sun,
   moon: Moon,
   monitor: Monitor,

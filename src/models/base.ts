@@ -23,8 +23,13 @@ export function createSchema<T extends SchemaDefinition>(definition: T) {
   return new Schema(definition, { timestamps: true, versionKey: false });
 }
 
-/** Reuses the compiled model across hot reloads. */
+/**
+ * Compiles the model once. In development a hot reload re-runs the model file with the edited schema:
+ * replace the old model then, or fields added since the server started would be silently dropped on save.
+ */
 export function createModel<S extends Schema>(name: string, schema: S) {
+  const existing = mongoose.models[name];
+  if (existing && process.env.NODE_ENV !== "production" && existing.schema !== schema) mongoose.deleteModel(name);
   return (mongoose.models[name] as Model<InferSchemaType<S>>) ?? mongoose.model(name, schema);
 }
 

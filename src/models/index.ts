@@ -22,3 +22,5 @@ export * from "./JobRun";
 export * from "./Role";
 export * from "./EmailMessage";
 export * from "./StoredFile";
+export * from "./EmployeeDocument";
+export * from "./CompanyDocument";

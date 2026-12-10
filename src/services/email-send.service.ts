@@ -5,6 +5,7 @@ import type { SessionUser } from "@/lib/auth";
 import { addDays, startOfDay } from "@/lib/dates";
 import { badRequest, notFound, tooMany } from "@/lib/errors";
 import { MailSession, isRateLimitError, mailConfig, mailErrorMessage, type OutgoingMail } from "@/lib/mailer";
+import { deleteFile, getFile, putFile } from "@/lib/storage";
 import { can } from "@/lib/permissions";
 import { rateLimit } from "@/lib/security";
 import type { SearchParams } from "@/lib/query";
@@ -26,12 +27,13 @@ import { scopeFor } from "./scope";
  * Every email is an EmailMessage row and a line on the lead's timeline.
  */
 
-// ------------------------------------------------------------------ Brochure attachment
+// ------------------------------------------------------------------ Files: limits and types
 
-const BROCHURE_KEY = "email_brochure";
-/** Vercel refuses request bodies over 4.5 MB, so uploads stay under that. */
-export const BROCHURE_MAX_BYTES = 4 * 1024 * 1024;
-const BROCHURE_TYPES: Record<string, string> = {
+/** The old single brochure (before the shared library); moved into the library on first use. */
+const LEGACY_BROCHURE_KEY = "email_brochure";
+/** Largest single file; Cloudinary's free plan also caps raw files at 10 MB. On Vercel, request bodies over 4.5 MB are refused regardless. */
+export const FILE_MAX_BYTES = 10 * 1024 * 1024;
+const ATTACHMENT_TYPES: Record<string, string> = {
   pdf: "application/pdf",
   png: "image/png",
   jpg: "image/jpeg",
@@ -40,56 +42,125 @@ const BROCHURE_TYPES: Record<string, string> = {
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   doc: "application/msword",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-};
-
-const ATTACHMENT_TYPES: Record<string, string> = {
-  ...BROCHURE_TYPES,
   xls: "application/vnd.ms-excel",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   csv: "text/csv",
   txt: "text/plain",
   zip: "application/zip",
 };
-/** Files attached while writing one email: count and combined size (providers refuse ~25 MB+ messages once encoded). */
-export const ATTACHMENTS_MAX = 5;
-const ATTACHMENTS_MAX_TOTAL = 10 * 1024 * 1024;
-/** Per employee per 24 h, so uploads can't be used to fill the database. */
+/** Files on one email (shared + own): count, and combined size (≈ 20 MB once encoded; providers refuse ~25 MB+). */
+export const ATTACHMENTS_MAX = 8;
+const ATTACHMENTS_MAX_TOTAL = 15 * 1024 * 1024;
+/** Per employee per 24 h, so uploads can't be used to fill storage. */
 const UPLOADS_PER_DAY = 50;
 const UPLOAD_BYTES_PER_DAY = 100 * 1024 * 1024;
 
 /** Checks an uploaded file against the size limit and allowed types; returns what gets stored. */
-async function readUpload(file: File | null, types: Record<string, string>, what: string) {
+async function readUpload(file: File | null) {
   if (!file || !file.size) throw badRequest("Choose a file to upload");
-  if (file.size > BROCHURE_MAX_BYTES) throw badRequest(`The ${what} must be smaller than 4 MB`);
+  if (file.size > FILE_MAX_BYTES) throw badRequest("The file must be 10 MB or smaller");
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  const contentType = types[ext];
-  if (!contentType) throw badRequest(`This file type can't be attached — use ${Object.keys(types).join(", ").toUpperCase()}`);
+  const contentType = ATTACHMENT_TYPES[ext];
+  if (!contentType) throw badRequest(`This file type can't be attached — use ${Object.keys(ATTACHMENT_TYPES).join(", ").toUpperCase()}`);
   const filename = file.name.replace(/[\\/:*?"<>|\r\n]+/g, "_").slice(0, 120);
   return { filename, contentType, size: file.size, data: Buffer.from(await file.arrayBuffer()) };
 }
 
-export type BrochureInfo = { filename: string; size: number; updatedAt: string } | null;
+// ------------------------------------------------------------------ Shared files library
 
-export async function brochureInfo(): Promise<BrochureInfo> {
-  const file = await StoredFile.findOne({ key: BROCHURE_KEY }).select("filename size updatedAt").lean();
-  return file ? { filename: file.filename, size: file.size, updatedAt: (file.updatedAt as Date).toISOString() } : null;
+/**
+ * Files a manager uploads once (brochure, price list, case study…) that everyone can attach.
+ * Removing one hides it at once; the file itself is deleted by cleanupAttachments once no queued
+ * or recent email needs it (it becomes "temporary").
+ */
+export type SharedFile = { id: string; title: string; filename: string; size: number; isDefault: boolean; uploadedBy: string; updatedAt: string };
+
+/** Moves the old single brochure into the library (ticked by default, like before). */
+async function migrateLegacyBrochure() {
+  const legacy = await StoredFile.findOne({ key: LEGACY_BROCHURE_KEY }).select("_id").lean();
+  if (!legacy) return;
+  await StoredFile.updateOne(
+    { _id: legacy._id, key: LEGACY_BROCHURE_KEY },
+    { $set: { key: `library:${legacy._id.toHexString()}`, library: true, isDefault: true, title: "Brochure", temporary: false } },
+  );
 }
 
-export async function saveBrochure(actor: SessionUser, file: File | null) {
-  const { filename, contentType, size, data } = await readUpload(file, BROCHURE_TYPES, "brochure");
-  await StoredFile.updateOne({ key: BROCHURE_KEY }, { filename, contentType, size, data, temporary: false }, { upsert: true });
-  await audit({ user: actor._id, action: "update", entity: "setting", entityCode: BROCHURE_KEY, changes: { brochure: { from: null, to: filename } } });
-  return brochureInfo();
+export async function listSharedFiles(): Promise<SharedFile[]> {
+  await migrateLegacyBrochure();
+  const rows = await StoredFile.find({ library: true }).sort({ isDefault: -1, title: 1 }).populate("createdBy", "name").lean();
+  return rows.map((f) => ({
+    id: String(f._id),
+    title: f.title || f.filename,
+    filename: f.filename,
+    size: f.size,
+    isDefault: Boolean(f.isDefault),
+    uploadedBy: (f.createdBy as unknown as { name?: string } | null)?.name ?? "",
+    updatedAt: (f.updatedAt as Date).toISOString(),
+  }));
 }
 
-export async function deleteBrochure(actor: SessionUser) {
-  const removed = await StoredFile.findOneAndDelete({ key: BROCHURE_KEY }).select("filename").lean();
-  if (removed) await audit({ user: actor._id, action: "update", entity: "setting", entityCode: BROCHURE_KEY, changes: { brochure: { from: removed.filename, to: null } } });
+const titleField = z.string().trim().max(80, "Keep the name under 80 characters");
+
+/** Multipart: file, title (optional, defaults to the file name), isDefault ("true"). */
+export async function addSharedFile(actor: SessionUser, form: FormData) {
+  const file = form.get("file");
+  const upload = await readUpload(file instanceof File ? file : null);
+  const title = parse(titleField, String(form.get("title") ?? "")) || upload.filename.replace(/\.[^.]+$/, "");
+  if ((await StoredFile.countDocuments({ library: true })) >= 30) throw badRequest("The library holds up to 30 files — remove one you no longer use first");
+  const storageId = await putFile("email/library", upload.filename, upload.data);
+  const id = new Types.ObjectId();
+  await StoredFile.create({
+    _id: id,
+    key: `library:${id.toHexString()}`,
+    filename: upload.filename,
+    contentType: upload.contentType,
+    size: upload.size,
+    storageId,
+    createdBy: actor._id,
+    library: true,
+    title,
+    isDefault: form.get("isDefault") === "true",
+  }).catch(async (e): Promise<never> => {
+    await deleteFile(storageId);
+    throw e;
+  });
+  await audit({ user: actor._id, action: "create", entity: "setting", entityCode: "email_files", changes: { file: { from: null, to: `${title} (${upload.filename})` } } });
+  return listSharedFiles();
 }
 
-async function loadBrochure(): Promise<OutgoingMail["attachments"]> {
-  const file = await StoredFile.findOne({ key: BROCHURE_KEY }).lean();
-  return file ? [{ filename: file.filename, content: Buffer.from(file.data as Buffer), contentType: file.contentType }] : [];
+/** Body: { title?, isDefault? } */
+export async function updateSharedFile(actor: SessionUser, id: string, body: unknown) {
+  const input = parse(z.object({ title: titleField.min(1, "Enter a name").optional(), isDefault: z.boolean().optional() }), body);
+  if (!isValidObjectId(id)) throw notFound("File");
+  const before = await StoredFile.findOneAndUpdate({ _id: id, library: true }, { $set: input }).select("title isDefault").lean();
+  if (!before) throw notFound("File");
+  await audit({ user: actor._id, action: "update", entity: "setting", entityCode: "email_files", changes: { file: { from: before.title, to: input.title ?? before.title }, ...(input.isDefault !== undefined ? { isDefault: { from: before.isDefault, to: input.isDefault } } : {}) } });
+  return listSharedFiles();
+}
+
+export async function removeSharedFile(actor: SessionUser, id: string) {
+  if (!isValidObjectId(id)) throw notFound("File");
+  // Hidden now; deleted from storage later, once no queued or recent email needs it.
+  const removed = await StoredFile.findOneAndUpdate({ _id: id, library: true }, { $set: { library: false, isDefault: false, temporary: true } }).select("title filename").lean();
+  if (!removed) throw notFound("File");
+  await audit({ user: actor._id, action: "delete", entity: "setting", entityCode: "email_files", changes: { file: { from: `${removed.title} (${removed.filename})`, to: null } } });
+  return listSharedFiles();
+}
+
+type MailAttachment = NonNullable<OutgoingMail["attachments"]>[number];
+
+/** A stored file's bytes: from Cloudinary, or from the database for files saved before the move. */
+async function toAttachment(f: { _id: unknown; filename: string; contentType: string; storageId?: string | null }): Promise<MailAttachment> {
+  if (f.storageId) return { filename: f.filename, content: await getFile(f.storageId), contentType: f.contentType };
+  const legacy = await StoredFile.findById(f._id).select("+data").lean();
+  if (!legacy?.data) throw new Error(`The file ${f.filename} is missing — attach it again`);
+  return { filename: f.filename, content: Buffer.from(legacy.data as Buffer), contentType: f.contentType };
+}
+
+/** Emails queued before the library with "attach brochure" ticked: the brochure, i.e. the default shared files now. */
+async function loadBrochure(): Promise<MailAttachment[]> {
+  const files = await StoredFile.find({ $or: [{ key: LEGACY_BROCHURE_KEY }, { library: true, isDefault: true }] }).lean();
+  return Promise.all(files.map(toAttachment));
 }
 
 // ------------------------------------------------------------------ Files attached while writing
@@ -100,17 +171,19 @@ export type UploadedAttachment = { id: string; filename: string; size: number };
 export async function uploadAttachment(user: SessionUser, file: File | null): Promise<UploadedAttachment> {
   const limit = rateLimit(`attach:${user.id}`, 30, 60_000);
   if (!limit.ok) throw tooMany(`Wait ${limit.retryAfter} seconds before attaching more files`);
-  const upload = await readUpload(file, ATTACHMENT_TYPES, "file");
-  // Each upload is kept in the database for a while, so cap what one person can store per day.
+  const upload = await readUpload(file);
+  // Each upload is kept for a while, so cap what one person can store per day.
   const [used] = await StoredFile.aggregate<{ n: number; bytes: number }>([
-    { $match: { temporary: true, createdBy: user._id, createdAt: { $gte: addDays(new Date(), -1) } } },
+    // Only their own uploads: removed shared files also become temporary, but aren't this quota's business.
+    { $match: { temporary: true, key: /^attachment:/, createdBy: user._id, createdAt: { $gte: addDays(new Date(), -1) } } },
     { $group: { _id: null, n: { $sum: 1 }, bytes: { $sum: "$size" } } },
   ]);
   if (used && (used.n >= UPLOADS_PER_DAY || used.bytes + upload.size > UPLOAD_BYTES_PER_DAY)) {
     throw tooMany("You've attached a lot of files today — reuse the ones you attached, or try again tomorrow");
   }
+  const storageId = await putFile("email/attachments", upload.filename, upload.data);
   const id = new Types.ObjectId();
-  await StoredFile.create({ _id: id, key: `attachment:${id.toHexString()}`, ...upload, createdBy: user._id, temporary: true });
+  await StoredFile.create({ _id: id, key: `attachment:${id.toHexString()}`, filename: upload.filename, contentType: upload.contentType, size: upload.size, storageId, createdBy: user._id, temporary: true });
   return { id: id.toHexString(), filename: upload.filename, size: upload.size };
 }
 
@@ -119,45 +192,52 @@ const attachmentIdsField = z
   .max(ATTACHMENTS_MAX, `Attach at most ${ATTACHMENTS_MAX} files`)
   .optional();
 
-/** The user's own uploaded files for an email, checked for existence and combined size. */
-async function claimAttachments(user: SessionUser, ids: string[] | undefined) {
-  const unique = [...new Set(ids ?? [])];
+/**
+ * The files for an email: shared library files and the user's own uploads (nobody else's), checked for
+ * existence and combined size. `attachBrochure` (older clients) adds the library's default files.
+ */
+async function claimAttachments(user: SessionUser, ids: string[] | undefined, attachBrochure = false) {
+  const wanted = new Set(ids ?? []);
+  if (attachBrochure) for (const f of await StoredFile.find({ library: true, isDefault: true }).select("_id").lean()) wanted.add(String(f._id));
+  const unique = [...wanted];
   if (!unique.length) return [];
-  const files = await StoredFile.find({ _id: { $in: unique }, temporary: true, createdBy: user._id }).select("size").lean();
+  if (unique.length > ATTACHMENTS_MAX) throw badRequest(`Attach at most ${ATTACHMENTS_MAX} files`);
+  const files = await StoredFile.find({ _id: { $in: unique }, $or: [{ library: true }, { temporary: true, createdBy: user._id }] }).select("size").lean();
   if (files.length !== unique.length) throw badRequest("An attached file is no longer available — remove it and attach it again");
-  if (files.reduce((n, f) => n + f.size, 0) > ATTACHMENTS_MAX_TOTAL) throw badRequest("Attachments together must be under 10 MB");
+  if (files.reduce((n, f) => n + f.size, 0) > ATTACHMENTS_MAX_TOTAL) throw badRequest("Attachments together must be 15 MB or smaller");
   return unique.map((id) => new Types.ObjectId(id));
 }
 
-/** Attachment bytes by id, cached per run so a bulk batch loads each file once. */
-async function loadAttachments(ids: Types.ObjectId[], cache = new Map<string, NonNullable<OutgoingMail["attachments"]>[number]>()) {
+/** Attachment bytes by id, cached per run so a bulk batch downloads each file once. */
+async function loadAttachments(ids: Types.ObjectId[], cache = new Map<string, MailAttachment>()) {
   const missing = ids.filter((id) => !cache.has(String(id)));
   if (missing.length) {
     const files = await StoredFile.find({ _id: { $in: missing } }).lean();
-    for (const f of files) cache.set(String(f._id), { filename: f.filename, content: Buffer.from(f.data as Buffer), contentType: f.contentType });
+    for (const f of files) cache.set(String(f._id), await toAttachment(f));
   }
   const out = ids.map((id) => cache.get(String(id)));
   if (out.some((a) => !a)) throw new Error("An attached file is missing — it may have been removed");
-  return out as NonNullable<OutgoingMail["attachments"]>;
+  return out as MailAttachment[];
 }
 
 /** Days a sent email's attachment is kept (so "Retry failed" and a resend shortly after still work). */
 const ATTACHMENT_KEEP_DAYS = 7;
 
 /**
- * Removes uploaded attachments nobody needs any more: older than a day and not used by an email still
- * waiting to go out (or failed recently, so it can be retried).
+ * Removes uploaded attachments nobody needs any more (from Cloudinary and the database): older than a
+ * day and not used by an email still waiting to go out (or failed recently, so it can be retried).
  */
 export async function cleanupAttachments() {
-  const candidates = await StoredFile.find({ temporary: true, createdAt: { $lt: addDays(new Date(), -1) } }).select("_id").limit(500).lean();
+  const candidates = await StoredFile.find({ temporary: true, createdAt: { $lt: addDays(new Date(), -1) } }).select("_id storageId").limit(200).lean();
   if (!candidates.length) return 0;
-  const ids = candidates.map((f) => f._id);
   const inUse = await EmailMessage.distinct("attachments", {
-    attachments: { $in: ids },
+    attachments: { $in: candidates.map((f) => f._id) },
     $or: [{ status: { $in: ["queued", "sending"] } }, { updatedAt: { $gte: addDays(new Date(), -ATTACHMENT_KEEP_DAYS) } }],
   });
   const keep = new Set(inUse.map(String));
-  const { deletedCount } = await StoredFile.deleteMany({ _id: { $in: ids.filter((id) => !keep.has(String(id))) }, temporary: true });
+  const drop = candidates.filter((f) => !keep.has(String(f._id)));
+  for (const f of drop) await deleteFile(f.storageId);
+  const { deletedCount } = await StoredFile.deleteMany({ _id: { $in: drop.map((f) => f._id) }, temporary: true });
   return deletedCount;
 }
 
@@ -207,7 +287,7 @@ export async function testMailbox(user: SessionUser) {
 
 // ------------------------------------------------------------------ Single send
 
-/** Sends the (possibly edited) email to one lead now. Body: { subject, body, attachBrochure, attachmentIds } */
+/** Sends the (possibly edited) email to one lead now. Body: { subject, body, attachmentIds } (shared library + own uploads) */
 export async function sendLeadEmail(user: SessionUser, leadId: string, body: unknown) {
   assertConfigured();
   const input = parse(z.object({ subject: subjectField, body: bodyField, attachBrochure: z.boolean().optional(), attachmentIds: attachmentIdsField }), body);
@@ -221,14 +301,14 @@ export async function sendLeadEmail(user: SessionUser, leadId: string, body: unk
   const today = await EmailMessage.countDocuments({ $or: [{ status: "sent", sentAt: { $gte: startOfDay() } }, { status: "sending" }] });
   if (today >= dailyLimit) throw tooMany(`The company mailbox has reached today's limit of ${dailyLimit} emails — try again tomorrow`);
 
-  const [sender, attachments] = await Promise.all([loadSender(user), claimAttachments(user, input.attachmentIds)]);
+  const [sender, attachments] = await Promise.all([loadSender(user), claimAttachments(user, input.attachmentIds, input.attachBrochure)]);
   const msg = await EmailMessage.create({
     lead: lead._id,
     to: lead.email,
     toName: lead.contactPerson,
     subject: input.subject,
     body: input.body,
-    attachBrochure: Boolean(input.attachBrochure),
+    attachBrochure: false,
     attachments,
     status: "sending",
     startedAt: new Date(),
@@ -244,7 +324,7 @@ export async function sendLeadEmail(user: SessionUser, leadId: string, body: unk
       subject: msg.subject,
       text: msg.body,
       replyTo: sender.email,
-      attachments: [...(msg.attachBrochure ? ((await loadBrochure()) ?? []) : []), ...(await loadAttachments(attachments))],
+      attachments: await loadAttachments(attachments),
     });
     // From here on the email is out: bookkeeping errors must not report it as failed.
     await EmailMessage.updateOne({ _id: msg._id }, { status: "sent", sentAt: new Date(), messageId: result.messageId, savedToSent: result.savedToSent }).catch((e) => console.error("[mail] status update failed", e));
@@ -339,7 +419,7 @@ export async function queueBulkEmails(user: SessionUser, body: unknown) {
       .lean(),
     getEmailTemplate(),
     loadSender(user),
-    claimAttachments(user, input.attachmentIds),
+    claimAttachments(user, input.attachmentIds, input.attachBrochure),
   ]);
   const [alreadySent, alreadyQueued] = await Promise.all([
     input.resend ? Promise.resolve([]) : EmailMessage.distinct("lead", { lead: { $in: ids }, status: "sent" }),
@@ -362,7 +442,7 @@ export async function queueBulkEmails(user: SessionUser, body: unknown) {
         to: lead.email,
         toName: lead.contactPerson,
         ...rendered,
-        attachBrochure: Boolean(input.attachBrochure),
+        attachBrochure: false,
         attachments,
         status: "queued" as const,
         batch,
@@ -487,7 +567,7 @@ async function drainQueue(budgetMs: number): Promise<DrainResult> {
 
   let session: MailSession | null = null;
   const brochure = { loaded: false, files: [] as NonNullable<OutgoingMail["attachments"]> };
-  const fileCache = new Map<string, NonNullable<OutgoingMail["attachments"]>[number]>();
+  const fileCache = new Map<string, MailAttachment>();
   /** Reply-To per employee who queued; null once they're deactivated (their queued emails are dropped). */
   const senders = new Map<string, string | null>();
   try {
@@ -523,7 +603,7 @@ async function drainQueue(budgetMs: number): Promise<DrainResult> {
       try {
         session ??= new MailSession();
         if (msg.attachBrochure && !brochure.loaded) {
-          brochure.files = (await loadBrochure()) ?? [];
+          brochure.files = await loadBrochure();
           brochure.loaded = true;
         }
         const sent = await session.send({

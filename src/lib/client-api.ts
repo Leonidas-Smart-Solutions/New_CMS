@@ -20,6 +20,8 @@ export async function api<T = unknown>(url: string, options: { method?: string; 
     window.location.href = `/login?expired=1&next=${encodeURIComponent(location.pathname)}`;
   }
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(json?.error?.message ?? "Something went wrong", res.status, json?.error?.fields);
+  // A 413 without our JSON comes from the host (Vercel refuses request bodies over 4.5 MB before the app runs).
+  const fallback = res.status === 413 ? "This file is too large for the server to accept — try a smaller (or compressed) file" : "Something went wrong";
+  if (!res.ok) throw new ApiError(json?.error?.message ?? fallback, res.status, json?.error?.fields);
   return json.data as T;
 }

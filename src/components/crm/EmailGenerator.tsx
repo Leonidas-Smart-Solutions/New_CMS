@@ -6,13 +6,14 @@ import { api } from "@/lib/client-api";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
-import { EmailAttachments, type Attachment } from "./EmailAttachments";
+import { EmailAttachments, defaultShared, type Attachment, type SharedFile } from "./EmailAttachments";
 
 type SendInfo = {
   configured: boolean;
   from: string;
   fromName: string;
-  brochure: string | null;
+  sharedFiles: SharedFile[];
+  canManageFiles: boolean;
   history: { subject: string; status: string; at: string }[];
 };
 type Email = { to: string; subject: string; body: string; leadCode: string; send: SendInfo | null };
@@ -47,7 +48,7 @@ export function EmailGenerator({ leadId, canLog }: { leadId: string; canLog: boo
   /** Which copy button was just used, for the ✓ feedback. */
   const [copied, setCopied] = useState<CopyWhat | null>(null);
   const [logged, setLogged] = useState(false);
-  const [attach, setAttach] = useState(true);
+  const [shared, setShared] = useState<string[]>([]);
   const [files, setFiles] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -62,7 +63,9 @@ export function EmailGenerator({ leadId, canLog }: { leadId: string; canLog: boo
     setFiles([]);
     setEmail(null);
     try {
-      setEmail(await api<Email>(`/api/leads/${leadId}/email`));
+      const loaded = await api<Email>(`/api/leads/${leadId}/email`);
+      setShared(defaultShared(loaded.send?.sharedFiles ?? []));
+      setEmail(loaded);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -74,7 +77,7 @@ export function EmailGenerator({ leadId, canLog }: { leadId: string; canLog: boo
     setError(null);
     try {
       const result = await api<SendResult>(`/api/leads/${leadId}/email/send`, {
-        body: { subject: email.subject, body: email.body, attachBrochure: Boolean(email.send?.brochure) && attach, attachmentIds: files.map((f) => f.id) },
+        body: { subject: email.subject, body: email.body, attachmentIds: [...shared, ...files.map((f) => f.id)] },
       });
       setSent(result);
       router.refresh();
@@ -167,9 +170,10 @@ export function EmailGenerator({ leadId, canLog }: { leadId: string; canLog: boo
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
                 {canSendNow ? (
                   <EmailAttachments
-                    brochure={email.send?.brochure ?? null}
-                    attachBrochure={attach}
-                    onAttachBrochure={setAttach}
+                    shared={email.send?.sharedFiles ?? []}
+                    canManageShared={email.send?.canManageFiles ?? false}
+                    selectedShared={shared}
+                    onSelectedShared={setShared}
                     files={files}
                     onFiles={setFiles}
                     onBusy={setUploading}
@@ -179,11 +183,11 @@ export function EmailGenerator({ leadId, canLog }: { leadId: string; canLog: boo
                     {logged
                       ? "Noted on the lead's timeline."
                       : email.send && !email.send.configured
-                        ? "Sending from the CRM isn't set up yet — copy the email instead. Remember to attach the brochure."
-                        : "Remember to attach the company brochure."}
+                        ? "Sending from the CRM isn't set up yet — copy the email instead. Remember to attach the brochure and any files."
+                        : "Remember to attach the company brochure and any files."}
                   </p>
                 )}
-                <div className="flex flex-wrap gap-2">
+                <div className="ml-auto flex flex-wrap justify-end gap-2">
                   <a className={buttonClass({ variant: "secondary" })} href={mailtoUrl} onClick={log}>Open in mail app</a>
                   <a className={buttonClass({ variant: "secondary" })} href={gmailUrl} target="_blank" rel="noreferrer noopener" onClick={log}>Open in Gmail</a>
                   <Button variant={canSendNow ? "secondary" : "primary"} onClick={() => copy("all")}>
